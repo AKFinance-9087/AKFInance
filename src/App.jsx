@@ -4,6 +4,7 @@ import { MainLayout } from './layouts/MainLayout';
 import { Login } from './pages/Login/Login';
 import { Dashboard } from './pages/Dashboard/Dashboard';
 import { Customers } from './pages/Customers/Customers';
+import { CompletedCustomers } from './pages/Customers/CompletedCustomers';
 import { CustomerProfile } from './pages/Customers/CustomerProfile';
 import { Collections } from './pages/Collections/Collections';
 import { Reports } from './pages/Reports/Reports';
@@ -51,6 +52,7 @@ function App() {
             <Route path=":id" element={<CustomerProfile />} />
           </Route>
           <Route path="collections" element={<Collections />} />
+          <Route path="completed" element={<CompletedCustomers />} />
           <Route path="reports" element={<Reports />} />
           <Route path="expenses" element={<Placeholder title="Expense Management" />} />
           <Route path="employees" element={<Placeholder title="Employee Management" />} />

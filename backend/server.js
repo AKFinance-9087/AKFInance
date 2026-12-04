@@ -278,10 +278,10 @@ app.get('/api/dashboard/summary', async (req, res) => {
       const dueDate = l.nextDueDate ? new Date(l.nextDueDate) : addLoanPeriods(l.loanGivenDate, 1, l.repaymentType);
       const dueDateMidnight = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
 
-      if (nowMidnight.getTime() > dueDateMidnight.getTime()) {
+      if (nowMidnight.getTime() >= dueDateMidnight.getTime()) {
         const diffMs = nowMidnight.getTime() - dueDateMidnight.getTime();
-        const daysOverdue = Math.max(1, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-        const pendingCount = Math.max(1, Math.floor(daysOverdue / periodDays));
+        const daysOverdue = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+        const pendingCount = Math.floor(daysOverdue / periodDays) + 1;
         overdueLoansList.push({
           id: l.id,
           customerId: l.customer?.id,
@@ -542,6 +542,7 @@ app.get('/api/notifications/pending', async (req, res) => {
 
     for (const loan of activeLoans) {
       if (!loan.loanGivenDate) continue;
+      if (loan.remainingPrincipal <= 0 || loan.status === 'Completed' || loan.status === 'Closed') continue;
       
       let periodLabel = 'Month(s)';
       let periodDays = 30;
@@ -552,18 +553,46 @@ app.get('/api/notifications/pending', async (req, res) => {
       const dueDate = loan.nextDueDate ? new Date(loan.nextDueDate) : addLoanPeriods(loan.loanGivenDate, 1, loan.repaymentType);
       const dueDateMidnight = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
 
-      if (nowMidnight.getTime() > dueDateMidnight.getTime()) {
+      if (nowMidnight.getTime() >= dueDateMidnight.getTime()) {
         const diffMs = nowMidnight.getTime() - dueDateMidnight.getTime();
-        const diffDays = Math.max(1, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-        const pendingCount = Math.max(1, Math.floor(diffDays / periodDays));
+        const diffDays = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+        const pendingCount = Math.floor(diffDays / periodDays) + 1;
+
+        const dueDateFormatted = dueDate.toLocaleDateString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          weekday: 'long',
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric'
+        });
+
+        let pendingDaysText = '';
+        if (pendingCount > 1) {
+          const maxShow = Math.min(pendingCount, 7);
+          const list = [];
+          for (let i = 0; i < maxShow; i++) {
+            const d = addLoanPeriods(dueDate, i, loan.repaymentType);
+            const weekday = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long' });
+            if (loan.repaymentType === 'Daily') {
+              list.push(weekday);
+            } else {
+              const shortDate = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+              list.push(`${weekday} (${shortDate})`);
+            }
+          }
+          pendingDaysText = list.join(', ') + (pendingCount > maxShow ? ` +${pendingCount - maxShow} more` : '');
+        }
 
         pendingNotifications.push({
           id: loan.customer.id,
           loanId: loan.id,
           name: loan.customer.name,
           phone: loan.customer.phone,
+          photoUrl: loan.customer.photoUrl || '',
           pendingDetails: `${pendingCount} ${periodLabel} Pending`,
           pendingCount,
+          dueDateFormatted,
+          pendingDaysText,
           remainingBalance: loan.remainingPrincipal,
           loanAmount: loan.principalAmount,
           repaymentType: loan.repaymentType,
@@ -605,7 +634,10 @@ app.get('/api/customers', async (req, res) => {
         phone: customer.phone,
         location: customer.location || 'N/A',
         aadharNumber: customer.aadharNumber || '',
+        photoUrl: customer.photoUrl || '',
+        aadharPhotoUrl: customer.aadharPhotoUrl || '',
         status: customer.status,
+        loanStatus: loan?.status ?? customer.status,
         loanAmount: loan?.principalAmount ?? 0,
         remainingBalance: loan?.remainingPrincipal ?? 0,
         repaymentType: loan?.repaymentType ?? 'N/A',
@@ -625,7 +657,7 @@ app.get('/api/customers', async (req, res) => {
 
 app.post('/api/customers', async (req, res) => {
   try {
-    const { name, phone, location, aadharNumber, loanAmount, repaymentType, loanGivenDate, interestRate, interestType } = req.body;
+    const { name, phone, location, aadharNumber, photoUrl, aadharPhotoUrl, loanAmount, repaymentType, loanGivenDate, interestRate, interestType } = req.body;
     const parsedLoanAmount = Number(loanAmount) || 0;
     const numInterestRate = Number(interestRate);
     const parsedInterestRate = (interestRate !== undefined && interestRate !== null && String(interestRate).trim() !== '' && !isNaN(numInterestRate))
@@ -657,6 +689,8 @@ app.post('/api/customers', async (req, res) => {
         phone: phone?.trim() || 'N/A',
         location: location?.trim() || null,
         aadharNumber: aadharNumber?.trim() || null,
+        photoUrl: photoUrl?.trim() || null,
+        aadharPhotoUrl: aadharPhotoUrl?.trim() || null,
       },
     });
 
@@ -708,6 +742,8 @@ app.post('/api/customers', async (req, res) => {
       phone: newCustomer.phone,
       location: newCustomer.location || 'N/A',
       aadharNumber: newCustomer.aadharNumber || '',
+      photoUrl: newCustomer.photoUrl || '',
+      aadharPhotoUrl: newCustomer.aadharPhotoUrl || '',
       status: newCustomer.status,
       loanAmount: loan?.principalAmount ?? 0,
       remainingBalance: loan?.remainingPrincipal ?? 0,
@@ -744,6 +780,8 @@ app.put('/api/customers/:id', async (req, res) => {
       phone, 
       location, 
       aadharNumber, 
+      photoUrl,
+      aadharPhotoUrl,
       loanAmount, 
       interestRate, 
       interestType, 
@@ -781,6 +819,8 @@ app.put('/api/customers/:id', async (req, res) => {
         phone: phone?.trim() || 'N/A',
         location: location?.trim() || null,
         aadharNumber: aadharNumber?.trim() || null,
+        photoUrl: photoUrl?.trim() || null,
+        aadharPhotoUrl: aadharPhotoUrl?.trim() || null,
       },
     });
 
@@ -810,6 +850,8 @@ app.put('/api/customers/:id', async (req, res) => {
           loanGivenDate: loanDate,
         }
       });
+
+      await recalculateLoanSchedule(existingLoan.id);
     } else if (parsedLoanAmount !== undefined && parsedLoanAmount > 0) {
       const loanDate = parseLoanOrPaymentDate(loanGivenDate);
       const initialInterest = (parsedLoanAmount * (parsedInterestRate || 0)) / 100;
@@ -822,6 +864,8 @@ app.put('/api/customers/:id', async (req, res) => {
           interestType: interestType || 'Monthly',
           repaymentType: repaymentType || 'Monthly',
           loanGivenDate: loanDate,
+          nextDueDate: addLoanPeriods(loanDate, 1, repaymentType || 'Monthly'),
+          holdAmount: 0,
         }
       });
 
@@ -859,6 +903,8 @@ app.put('/api/customers/:id', async (req, res) => {
       phone: updatedCustomer.phone,
       location: updatedCustomer.location || 'N/A',
       aadharNumber: updatedCustomer.aadharNumber || '',
+      photoUrl: updatedCustomer.photoUrl || '',
+      aadharPhotoUrl: updatedCustomer.aadharPhotoUrl || '',
       status: updatedCustomer.status,
       loanAmount: loan?.principalAmount ?? 0,
       remainingBalance: loan?.remainingPrincipal ?? 0,
@@ -938,6 +984,8 @@ app.get('/api/customers/:id', async (req, res) => {
       address: customer.location || 'N/A',
       occupation: 'Not Provided',
       aadharNumber: customer.aadharNumber || 'Not Provided',
+      photoUrl: customer.photoUrl || '',
+      aadharPhotoUrl: customer.aadharPhotoUrl || '',
       panNumber: 'Not Provided',
       status: customer.status,
       joinedDate: formatIndianDate(customer.createdAt),
@@ -1045,9 +1093,9 @@ app.post('/api/payments', async (req, res) => {
     let createdPayments = [];
     let updatedLoan;
 
-    // Cycle installment size (10% standard rule)
-    const installmentUnit = (Number(loan.principalAmount) * (Number(loan.interestRate) || 10)) / 100 || 500;
-    const periodicInterest = (Number(loan.remainingPrincipal) * (Number(loan.interestRate) || 10)) / 100;
+    // Cycle installment size (1% daily for Daily loans, otherwise loan interestRate / 10% standard rule)
+    const installmentUnit = getCycleInstallmentUnit(loan);
+    const periodicInterest = getCyclePeriodicInterest(loan);
     const currentHold = Number(loan.holdAmount) || 0;
 
     let cyclesCount = 0;
@@ -1071,28 +1119,24 @@ app.post('/api/payments', async (req, res) => {
       });
       createdPayments.push(payment);
     } else {
-      // 10% Interest Rule with Hold Area & Split Engine (Option A)
-      const totalAvailable = parsedAmount + currentHold;
+      // Only full cycle payments (>= cycleUnit) advance the schedule; partial payments go to Hold without auto-consuming previous Hold
       const cycleUnit = periodicInterest > 0 ? periodicInterest : 500;
-      cyclesCount = Math.floor(totalAvailable / cycleUnit);
+      cyclesCount = Math.floor(parsedAmount / cycleUnit);
 
       if (cyclesCount > 0) {
-        // Option A: Split into separate payment records for each cycle covered
-        for (let i = 1; i <= cyclesCount; i++) {
-          const p = await prisma.payment.create({
-            data: {
-              loanId,
-              customerId,
-              amount: cycleUnit,
-              principalPaid: 0,
-              interestPaid: cycleUnit,
-              paymentType: cyclesCount > 1 ? `Interest (${i}/${cyclesCount})` : 'Interest Only',
-              paymentDate: pDate,
-              status: 'Completed'
-            }
-          });
-          createdPayments.push(p);
-        }
+        const p = await prisma.payment.create({
+          data: {
+            loanId,
+            customerId,
+            amount: parsedAmount,
+            principalPaid: 0,
+            interestPaid: parsedAmount,
+            paymentType: cyclesCount > 1 ? `Interest (${cyclesCount} Cycles)` : 'Interest Only',
+            paymentDate: pDate,
+            status: 'Completed'
+          }
+        });
+        createdPayments.push(p);
       } else {
         // Cash paid is less than 1 full cycle; total amount goes to Hold Area
         const p = await prisma.payment.create({
@@ -1129,6 +1173,16 @@ app.post('/api/payments', async (req, res) => {
   }
 });
 
+function getCycleInstallmentUnit(loan) {
+  const rate = loan.repaymentType === 'Daily' ? 1 : (Number(loan.interestRate) || 10);
+  return (Number(loan.principalAmount) * rate) / 100 || 500;
+}
+
+function getCyclePeriodicInterest(loan) {
+  const rate = loan.repaymentType === 'Daily' ? 1 : (Number(loan.interestRate) || 10);
+  return (Number(loan.remainingPrincipal) * rate) / 100;
+}
+
 // Helper function to recalculate loan schedule, remaining balance, status, hold amount, and queue-based nextDueDate
 async function recalculateLoanSchedule(loanId) {
   const loan = await prisma.loan.findUnique({
@@ -1142,15 +1196,23 @@ async function recalculateLoanSchedule(loanId) {
   const newRemainingPrincipal = Math.max(0, loan.principalAmount - totalPrincipalPaid);
   const newStatus = newRemainingPrincipal === 0 ? 'Completed' : (loan.status === 'Completed' ? 'Active' : loan.status);
 
-  // 2. Calculate cycle installment size (10% standard rule)
-  const installmentUnit = (Number(loan.principalAmount) * (Number(loan.interestRate) || 10)) / 100 || 500;
+  // 2. Calculate cycle installment size (1% daily for Daily loans, otherwise loan interestRate)
+  const installmentUnit = getCycleInstallmentUnit(loan);
 
-  // 3. Regular payments that count toward cycles (excluding upfront loan disbursement fee First Auto Interest)
+  // 3. Regular payments that count toward cycles (excluding First Auto Interest and Hold Balance Deposits)
   const regularPayments = loan.payments.filter(p => p.paymentType !== 'First Auto Interest');
-  const totalPaidTowardsCycles = regularPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  let cyclesCovered = 0;
+  let newHoldAmount = 0;
 
-  const cyclesCovered = Math.floor(totalPaidTowardsCycles / installmentUnit);
-  const newHoldAmount = totalPaidTowardsCycles % installmentUnit;
+  for (const p of regularPayments) {
+    const amt = Number(p.amount) || 0;
+    if (p.paymentType === 'Hold Balance Deposit') {
+      newHoldAmount += amt;
+    } else {
+      cyclesCovered += Math.floor(amt / installmentUnit);
+      newHoldAmount += (amt % installmentUnit);
+    }
+  }
 
   // 4. Queue advancement from the very first scheduled due date
   const initialDueDate = addLoanPeriods(loan.loanGivenDate, 1, loan.repaymentType);
@@ -1178,11 +1240,27 @@ app.put('/api/payments/:id', async (req, res) => {
       return res.status(404).json({ error: 'Payment not found' });
     }
 
-    const parsedPrincipal = principalPaid !== undefined ? Number(principalPaid) : existingPayment.principalPaid;
-    const parsedInterest = interestPaid !== undefined ? Number(interestPaid) : existingPayment.interestPaid;
+    const loan = await prisma.loan.findUnique({ where: { id: existingPayment.loanId } });
+    let parsedPrincipal = principalPaid !== undefined ? Number(principalPaid) : existingPayment.principalPaid;
+    let parsedInterest = interestPaid !== undefined ? Number(interestPaid) : existingPayment.interestPaid;
     const parsedAmount = amount !== undefined ? Number(amount) : (parsedPrincipal + parsedInterest);
     const pDate = paymentDate ? parseLoanOrPaymentDate(paymentDate) : existingPayment.paymentDate;
-    const pType = paymentType || existingPayment.paymentType;
+    let pType = paymentType || existingPayment.paymentType;
+
+    // Automatically reclassify between Hold Balance Deposit and Interest Only when edited
+    if (loan && pType !== 'First Auto Interest' && pType !== 'Principal Only') {
+      const cycleUnit = getCyclePeriodicInterest(loan) || getCycleInstallmentUnit(loan);
+      const cyclesCount = cycleUnit > 0 ? Math.floor(parsedAmount / cycleUnit) : 0;
+      if (cyclesCount > 0) {
+        pType = cyclesCount > 1 ? `Interest (${cyclesCount} Cycles)` : 'Interest Only';
+        parsedInterest = parsedAmount;
+        parsedPrincipal = 0;
+      } else {
+        pType = 'Hold Balance Deposit';
+        parsedInterest = 0;
+        parsedPrincipal = 0;
+      }
+    }
 
     const updatedPayment = await prisma.payment.update({
       where: { id: req.params.id },

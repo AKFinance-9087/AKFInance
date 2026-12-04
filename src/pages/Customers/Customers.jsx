@@ -18,6 +18,9 @@ import {
   BadgePercent,
   CreditCard,
   X,
+  Camera,
+  Upload,
+  Loader2,
   RefreshCw,
   AlertCircle,
   Calendar
@@ -25,8 +28,78 @@ import {
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { useLanguage } from '../../context/LanguageContext';
+import { uploadToCloudinary } from '../../utils/cloudinary';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+
+function PhotoUploadField({ label, value, onChange, onError }) {
+  const [isUploading, setIsUploading] = useState(false);
+
+  const handleFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploading(true);
+    onError?.('');
+    try {
+      const url = await uploadToCloudinary(file);
+      onChange(url);
+    } catch (err) {
+      onError?.(err.message || 'Failed to upload image.');
+    } finally {
+      setIsUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium text-slate-700 dark:text-slate-300">
+        {label} <span className="text-slate-400 font-normal">(Optional)</span>
+      </label>
+      <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl">
+        {value ? (
+          <div className="relative w-12 h-12 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0">
+            <img src={value} alt={label} className="w-full h-full object-cover" />
+            <button
+              type="button"
+              onClick={() => onChange('')}
+              className="absolute top-0.5 right-0.5 bg-red-500 text-white rounded-full p-0.5 hover:bg-red-600"
+              title="Remove photo"
+            >
+              <X size={10} />
+            </button>
+          </div>
+        ) : (
+          <div className="w-12 h-12 rounded-lg bg-slate-100 dark:bg-slate-800 border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center text-slate-400 shrink-0">
+            <Camera size={18} />
+          </div>
+        )}
+        <label className="flex-1 cursor-pointer">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
+            {isUploading ? (
+              <>
+                <Loader2 size={14} className="animate-spin text-blue-500" />
+                <span>Uploading...</span>
+              </>
+            ) : (
+              <>
+                <Upload size={14} className="text-blue-500" />
+                <span>{value ? 'Change Photo' : 'Upload Photo'}</span>
+              </>
+            )}
+          </div>
+          <input
+            type="file"
+            accept="image/*"
+            onChange={handleFileChange}
+            disabled={isUploading}
+            className="hidden"
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
 
 export function Customers() {
   const { t } = useLanguage();
@@ -58,6 +131,8 @@ export function Customers() {
     phone: '',
     location: '',
     aadharNumber: '',
+    photoUrl: '',
+    aadharPhotoUrl: '',
     loanAmount: '',
     interestRate: '',
     interestType: 'Monthly',
@@ -142,7 +217,7 @@ export function Customers() {
       setCustomers((currentCustomers) => [customer, ...currentCustomers]);
       setIsAddModalOpen(false);
       setAddModalError('');
-      setNewCustomer({ name: '', phone: '', location: '', aadharNumber: '', loanAmount: '', interestRate: '', interestType: 'Monthly', repaymentType: 'Monthly', loanGivenDate: new Date().toISOString().split('T')[0] });
+      setNewCustomer({ name: '', phone: '', location: '', aadharNumber: '', photoUrl: '', aadharPhotoUrl: '', loanAmount: '', interestRate: '', interestType: 'Monthly', repaymentType: 'Monthly', loanGivenDate: new Date().toISOString().split('T')[0] });
     } catch (saveError) {
       setAddModalError(saveError.message);
     } finally {
@@ -181,6 +256,8 @@ export function Customers() {
       phone: customer.phone || '',
       location: customer.location || '',
       aadharNumber: customer.aadharNumber || '',
+      photoUrl: customer.photoUrl || '',
+      aadharPhotoUrl: customer.aadharPhotoUrl || '',
       loanAmount: customer.loanAmount !== undefined && customer.loanAmount !== null ? customer.loanAmount : '',
       interestRate: customer.interestRate !== undefined && customer.interestRate !== null ? customer.interestRate : '',
       interestType: customer.interestType || 'Monthly',
@@ -240,6 +317,8 @@ export function Customers() {
           phone: editingCustomer.phone,
           location: editingCustomer.location,
           aadharNumber: editingCustomer.aadharNumber,
+          photoUrl: editingCustomer.photoUrl || '',
+          aadharPhotoUrl: editingCustomer.aadharPhotoUrl || '',
           loanAmount: editingCustomer.loanAmount,
           interestRate: editingCustomer.interestRate,
           interestType: editingCustomer.interestType,
@@ -263,11 +342,18 @@ export function Customers() {
     }
   };
 
-  const filteredCustomers = customers.filter(customer => 
-    customer.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    customer.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    customer.phone.includes(searchTerm)
-  );
+  const isLoanCompleted = (customer) =>
+    customer.loanStatus === 'Completed' ||
+    customer.loanStatus === 'Closed' ||
+    (Number(customer.loanAmount) > 0 && Number(customer.remainingBalance) <= 0);
+
+  const filteredCustomers = customers
+    .filter((customer) => !isLoanCompleted(customer))
+    .filter((customer) =>
+      customer.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      customer.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      customer.phone.includes(searchTerm)
+    );
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -329,26 +415,44 @@ export function Customers() {
 
     const dateStr = dueDate.toLocaleDateString('en-IN', {
       timeZone: 'Asia/Kolkata',
+      weekday: 'long',
       day: 'numeric',
       month: 'short',
       year: 'numeric'
     });
 
-    if (diffDays > 0) {
-      // Overdue / Missed
-      const periods = Math.max(1, Math.floor(diffDays / periodDays));
+    if (diffDays >= 0) {
+      // Overdue / Pending (starts immediately on due day)
+      const periods = Math.floor(diffDays / periodDays) + 1;
+      let pendingDaysText = '';
+      if (periods > 1) {
+        const maxShow = Math.min(periods, 7);
+        const list = [];
+        for (let i = 0; i < maxShow; i++) {
+          const d = addPeriods(dueDate, i, customer.repaymentType);
+          const weekday = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long' });
+          if (customer.repaymentType === 'Daily') {
+            list.push(weekday);
+          } else {
+            const shortDate = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+            list.push(`${weekday} (${shortDate})`);
+          }
+        }
+        pendingDaysText = list.join(', ') + (periods > maxShow ? ` +${periods - maxShow} more` : '');
+      }
       return {
         hasLoan: true,
         isOverdue: true,
         dateStr,
-        label: `${periods} ${periodLabel}${periods > 1 ? 's' : ''} Missed`,
+        label: `${periods} ${periodLabel}${periods > 1 ? 's' : ''} Pending`,
+        pendingDaysText,
         badgeColor: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200 dark:border-red-800',
         holdAmount: Number(customer.holdAmount) || 0
       };
-    } else if (diffDays < 0) {
+    } else {
       // Advance or On Track
       const advanceDays = Math.abs(diffDays);
-      const periods = Math.floor(advanceDays / periodDays);
+      const periods = Math.max(0, Math.floor(advanceDays / periodDays) - 1);
       const isAdvance = periods >= 1;
       return {
         hasLoan: true,
@@ -358,16 +462,6 @@ export function Customers() {
         badgeColor: isAdvance
           ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
           : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 border-blue-200 dark:border-blue-800',
-        holdAmount: Number(customer.holdAmount) || 0
-      };
-    } else {
-      // Due Today
-      return {
-        hasLoan: true,
-        isDueToday: true,
-        dateStr,
-        label: 'Due Today',
-        badgeColor: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200 dark:border-amber-800',
         holdAmount: Number(customer.holdAmount) || 0
       };
     }
@@ -455,8 +549,12 @@ export function Customers() {
                   >
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-100 to-blue-200 dark:from-blue-600/40 dark:to-blue-700/40 flex items-center justify-center text-blue-700 dark:text-blue-300 font-bold shadow-inner">
-                          {customer.name.charAt(0).toUpperCase()}
+                        <div className="w-10 h-10 rounded-full overflow-hidden bg-gradient-to-br from-blue-100 to-blue-200 dark:from-blue-600/40 dark:to-blue-700/40 flex items-center justify-center text-blue-700 dark:text-blue-300 font-bold shadow-inner shrink-0">
+                          {customer.photoUrl ? (
+                            <img src={customer.photoUrl} alt={customer.name} className="w-full h-full object-cover" />
+                          ) : (
+                            customer.name.charAt(0).toUpperCase()
+                          )}
                         </div>
                         <div>
                           <div className="font-semibold text-slate-900 dark:text-white">{customer.name}</div>
@@ -538,6 +636,11 @@ export function Customers() {
                                 </span>
                               )}
                             </div>
+                            {cycle.pendingDaysText && (
+                              <span className="text-[11px] text-red-600/90 dark:text-red-400/90 font-medium">
+                                {cycle.pendingDaysText}
+                              </span>
+                            )}
                           </div>
                         );
                       })()}
@@ -595,8 +698,12 @@ export function Customers() {
               >
                 <div className="flex justify-between items-start mb-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-100 to-blue-200 dark:from-blue-600/40 dark:to-blue-700/40 flex items-center justify-center text-blue-700 dark:text-blue-300 font-bold shadow-inner shrink-0">
-                      {customer.name.charAt(0).toUpperCase()}
+                    <div className="w-10 h-10 rounded-full overflow-hidden bg-gradient-to-br from-blue-100 to-blue-200 dark:from-blue-600/40 dark:to-blue-700/40 flex items-center justify-center text-blue-700 dark:text-blue-300 font-bold shadow-inner shrink-0">
+                      {customer.photoUrl ? (
+                        <img src={customer.photoUrl} alt={customer.name} className="w-full h-full object-cover" />
+                      ) : (
+                        customer.name.charAt(0).toUpperCase()
+                      )}
                     </div>
                     <div>
                       <div className="font-semibold text-slate-900 dark:text-white">{customer.name}</div>
@@ -632,6 +739,11 @@ export function Customers() {
                             </span>
                           )}
                         </div>
+                        {cycle.pendingDaysText && (
+                          <span className="text-[10px] text-red-600/90 dark:text-red-400/90 font-medium text-right">
+                            {cycle.pendingDaysText}
+                          </span>
+                        )}
                       </div>
                     );
                   })()}
@@ -805,6 +917,21 @@ export function Customers() {
                       placeholder="e.g. 1234 5678 9012"
                     />
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <PhotoUploadField
+                    label="Customer Photo"
+                    value={newCustomer.photoUrl}
+                    onChange={(url) => setNewCustomer((prev) => ({ ...prev, photoUrl: url }))}
+                    onError={setAddModalError}
+                  />
+                  <PhotoUploadField
+                    label="Aadhar Photo"
+                    value={newCustomer.aadharPhotoUrl}
+                    onChange={(url) => setNewCustomer((prev) => ({ ...prev, aadharPhotoUrl: url }))}
+                    onError={setAddModalError}
+                  />
                 </div>
 
                 <div className="space-y-1.5">
@@ -1038,6 +1165,21 @@ export function Customers() {
                       placeholder="e.g. 1234 5678 9012"
                     />
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <PhotoUploadField
+                    label="Customer Photo"
+                    value={editingCustomer.photoUrl || ''}
+                    onChange={(url) => setEditingCustomer((prev) => ({ ...prev, photoUrl: url }))}
+                    onError={setEditModalError}
+                  />
+                  <PhotoUploadField
+                    label="Aadhar Photo"
+                    value={editingCustomer.aadharPhotoUrl || ''}
+                    onChange={(url) => setEditingCustomer((prev) => ({ ...prev, aadharPhotoUrl: url }))}
+                    onError={setEditModalError}
+                  />
                 </div>
 
                 <div className="space-y-1.5">

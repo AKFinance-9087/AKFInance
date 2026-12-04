@@ -9,24 +9,49 @@ export function Navbar({ setMobileOpen, mobileOpen }) {
   const { t } = useLanguage();
   const [showNotifications, setShowNotifications] = useState(false);
   const [pendingCustomers, setPendingCustomers] = useState([]);
+  const [profileInfo, setProfileInfo] = useState({
+    businessName: 'AK Finance',
+    adminName: 'Arun Kumar'
+  });
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const fetchNotifications = async () => {
-      try {
-        const response = await fetch(`${API_URL}/notifications/pending`);
-        if (response.ok) {
-          const data = await response.json();
-          setPendingCustomers(data.notifications || []);
-        }
-      } catch (err) {
-        console.error('Failed to fetch pending notifications:', err);
+  const fetchNotifications = async () => {
+    try {
+      const response = await fetch(`${API_URL}/notifications/pending`);
+      if (response.ok) {
+        const data = await response.json();
+        setPendingCustomers(data.notifications || []);
       }
-    };
+    } catch (err) {
+      console.error('Failed to fetch pending notifications:', err);
+    }
+  };
+
+  useEffect(() => {
     fetchNotifications();
     const interval = setInterval(fetchNotifications, 30000);
     return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const fetchProfile = async () => {
+      try {
+        const res = await fetch(`${API_URL}/settings`);
+        if (res.ok) {
+          const data = await res.json();
+          setProfileInfo({
+            businessName: data.businessName || 'AK Finance',
+            adminName: data.adminName || 'Arun Kumar'
+          });
+        }
+      } catch (err) {
+        console.error('Failed to fetch profile settings:', err);
+      }
+    };
+    fetchProfile();
+    window.addEventListener('settingsUpdated', fetchProfile);
+    return () => window.removeEventListener('settingsUpdated', fetchProfile);
   }, []);
 
   useEffect(() => {
@@ -69,7 +94,11 @@ export function Navbar({ setMobileOpen, mobileOpen }) {
         {/* Notifications Dropdown */}
         <div className="relative" ref={dropdownRef}>
           <button 
-            onClick={() => setShowNotifications(!showNotifications)}
+            onClick={() => {
+              const nextOpen = !showNotifications;
+              setShowNotifications(nextOpen);
+              if (nextOpen) fetchNotifications();
+            }}
             className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors text-slate-600 dark:text-slate-300 relative"
           >
             <Bell size={20} />
@@ -79,7 +108,7 @@ export function Navbar({ setMobileOpen, mobileOpen }) {
           </button>
 
           {showNotifications && (
-            <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-slate-800 rounded-xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden z-50">
+            <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-[440px] bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-100 dark:border-slate-700 overflow-hidden z-50">
               <div className="p-4 border-b border-slate-100 dark:border-slate-700 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
                 <h3 className="font-semibold text-slate-800 dark:text-white">{t('notifications')}</h3>
                 <span className="text-xs bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400 px-2 py-0.5 rounded-full font-medium">
@@ -87,7 +116,7 @@ export function Navbar({ setMobileOpen, mobileOpen }) {
                 </span>
               </div>
               
-              <div className="max-h-96 overflow-y-auto">
+              <div className="max-h-[32rem] overflow-y-auto">
                 {pendingCustomers.length === 0 ? (
                   <div className="p-6 text-center text-slate-500 text-sm">
                     {t('no_pending_notifications')}
@@ -103,12 +132,30 @@ export function Navbar({ setMobileOpen, mobileOpen }) {
                         }}
                         className="w-full text-left p-4 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors flex items-start gap-3"
                       >
-                        <div className="mt-0.5 bg-orange-100 dark:bg-orange-900/30 p-1.5 rounded-full text-orange-600 dark:text-orange-400">
-                          <AlertCircle size={16} />
-                        </div>
+                        {customer.photoUrl ? (
+                          <img
+                            src={customer.photoUrl}
+                            alt={customer.name}
+                            className="mt-0.5 w-9 h-9 rounded-full object-cover border border-orange-200 dark:border-orange-700 shrink-0"
+                          />
+                        ) : (
+                          <div className="mt-0.5 bg-orange-100 dark:bg-orange-900/30 p-1.5 rounded-full text-orange-600 dark:text-orange-400 shrink-0">
+                            <AlertCircle size={16} />
+                          </div>
+                        )}
                         <div>
                           <p className="text-sm font-medium text-slate-800 dark:text-slate-200">{customer.name}</p>
                           <p className="text-xs text-orange-600 dark:text-orange-400 font-medium mt-0.5">{customer.pendingDetails}</p>
+                          {customer.dueDateFormatted && (
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                              {customer.dueDateFormatted}
+                            </p>
+                          )}
+                          {customer.pendingDaysText && (
+                            <p className="text-[11px] text-red-600 dark:text-red-400 font-medium mt-0.5">
+                              {customer.pendingDaysText}
+                            </p>
+                          )}
                           <p className="text-xs text-slate-500 mt-1">{t('loan_bal')}: ₹{customer.remainingBalance?.toLocaleString()}</p>
                         </div>
                       </button>
@@ -126,8 +173,8 @@ export function Navbar({ setMobileOpen, mobileOpen }) {
             <User size={18} />
           </div>
           <div className="hidden md:block text-left">
-            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200 leading-tight">Admin User</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{t('super_admin')}</p>
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200 leading-tight">{profileInfo.businessName}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{profileInfo.adminName}</p>
           </div>
         </div>
       </div>

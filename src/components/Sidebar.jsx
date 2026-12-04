@@ -4,6 +4,7 @@ import {
   LayoutDashboard, 
   Users, 
   Banknote, 
+  CheckCircle2,
   BarChart3, 
   Settings, 
   LogOut,
@@ -22,6 +23,7 @@ export function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) 
     { name: t('dashboard'), path: '/', icon: LayoutDashboard },
     { name: t('customers'), path: '/customers', icon: Users },
     { name: t('collections'), path: '/collections', icon: Banknote },
+    { name: 'Completed', path: '/completed', icon: CheckCircle2 },
     { name: t('reports'), path: '/reports', icon: BarChart3 },
   ];
 

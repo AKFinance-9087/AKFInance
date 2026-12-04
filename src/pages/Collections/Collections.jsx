@@ -174,21 +174,24 @@ export function Collections() {
     const diffTime = nowMidnight.getTime() - dueDateMidnight.getTime();
     const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
 
-    if (diffDays > 0) {
-      const pendingCount = Math.max(1, Math.floor(diffDays / periodDays));
+    if (diffDays >= 0) {
+      const pendingCount = Math.floor(diffDays / periodDays) + 1;
       return { count: pendingCount, label: `${pendingCount} ${periodLabel} Pending`, isPending: true, nextDueDate: dueDate };
-    } else if (diffDays < 0) {
+    } else {
       const advanceDays = Math.abs(diffDays);
-      const advanceCount = Math.max(1, Math.floor(advanceDays / periodDays));
-      return { count: advanceCount, label: `${advanceCount} ${periodLabel} Advance`, isPending: false, isAdvance: true, nextDueDate: dueDate };
+      const advanceCount = Math.max(0, Math.floor(advanceDays / periodDays) - 1);
+      if (advanceCount >= 1) {
+        return { count: advanceCount, label: `${advanceCount} ${periodLabel} Advance`, isPending: false, isAdvance: true, nextDueDate: dueDate };
+      }
+      return { count: 0, label: 'On Track', isPending: false, isAdvance: false, nextDueDate: dueDate };
     }
-    return { count: 0, label: 'Due Today', isPending: true, nextDueDate: dueDate };
   };
 
-  // ── 10% Rule & Hold Area Auto-Calculation ────────────────────────────────────
+  // ── 10% Rule (1% Daily) & Hold Area Auto-Calculation ─────────────────────────
   const numPaymentAmount = parseFloat(paymentAmount) || 0;
-  const periodicInterest = selectedLoan ? Math.round((selectedLoan.remainingPrincipal * (selectedLoan.interestRate || 10)) / 100) : 0;
-  const installmentUnit = selectedLoan ? (Math.round((selectedLoan.principalAmount * (selectedLoan.interestRate || 10)) / 100) || 500) : 500;
+  const effectiveCycleRate = selectedLoan?.repaymentType === 'Daily' ? 1 : (selectedLoan?.interestRate || 10);
+  const periodicInterest = selectedLoan ? Math.round((selectedLoan.remainingPrincipal * effectiveCycleRate) / 100) : 0;
+  const installmentUnit = selectedLoan ? (Math.round((selectedLoan.principalAmount * effectiveCycleRate) / 100) || 500) : 500;
   const existingHold = selectedLoan ? (Number(selectedLoan.holdAmount) || 0) : 0;
 
   let calculatedInterest = 0;
@@ -205,10 +208,9 @@ export function Collections() {
 
   if (selectedLoan) {
     if (paymentType === 'Interest Only') {
-      const totalPool = numPaymentAmount + existingHold;
-      cyclesCovered = periodicInterest > 0 ? Math.floor(totalPool / periodicInterest) : 0;
-      newHoldAmount = periodicInterest > 0 ? (totalPool % periodicInterest) : totalPool;
-      calculatedInterest = cyclesCovered * periodicInterest;
+      cyclesCovered = periodicInterest > 0 ? Math.floor(numPaymentAmount / periodicInterest) : 0;
+      newHoldAmount = existingHold + (periodicInterest > 0 ? (numPaymentAmount % periodicInterest) : numPaymentAmount);
+      calculatedInterest = cyclesCovered > 0 ? numPaymentAmount : 0;
       calculatedPrincipal = 0;
       if (cyclesCovered > 0) {
         projectedNextDueDate = addPeriods(currentDueDate, cyclesCovered, selectedLoan.repaymentType);
@@ -733,7 +735,7 @@ export function Collections() {
                         <div className="flex justify-between items-center pb-2 border-b border-slate-200 dark:border-slate-700">
                           <span className="text-sm text-slate-600 dark:text-slate-400">Next Arrival Date</span>
                           <span className="font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                            <Calendar size={13} /> {selectedLoan.nextDueDate ? new Date(selectedLoan.nextDueDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A'}
+                            <Calendar size={13} /> {selectedLoan.nextDueDate ? new Date(selectedLoan.nextDueDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A'}
                           </span>
                         </div>
                         <div className="flex justify-between items-center pb-2 border-b border-slate-200 dark:border-slate-700">
@@ -838,7 +840,7 @@ export function Collections() {
                               <div className="bg-emerald-50 dark:bg-emerald-900/10 p-3 rounded-xl border border-emerald-100 dark:border-emerald-900/30">
                                 <p className="text-xs text-emerald-600 dark:text-emerald-400 mb-1">Next Arrival Date</p>
                                 <p className="font-bold text-emerald-700 dark:text-emerald-300 text-xs">
-                                  {projectedNextDueDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })}
+                                  {projectedNextDueDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })}
                                 </p>
                               </div>
                             </div>
@@ -861,7 +863,7 @@ export function Collections() {
                               <div className="bg-emerald-50 dark:bg-emerald-900/10 p-3 rounded-xl border border-emerald-100 dark:border-emerald-900/30">
                                 <p className="text-xs text-emerald-600 dark:text-emerald-400 mb-1">Next Arrival Date</p>
                                 <p className="font-bold text-emerald-700 dark:text-emerald-300 text-xs">
-                                  {projectedNextDueDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })}
+                                  {projectedNextDueDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })}
                                 </p>
                               </div>
                             </div>
@@ -983,7 +985,7 @@ export function Collections() {
                   <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-600">
                     <span className="text-slate-500 dark:text-slate-400">Next Arrival Date:</span>
                     <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                      {successReceipt.nextDueDate ? new Date(successReceipt.nextDueDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A'}
+                      {successReceipt.nextDueDate ? new Date(successReceipt.nextDueDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A'}
                     </span>
                   </div>
                 </div>

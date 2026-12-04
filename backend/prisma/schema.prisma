@@ -10,14 +10,16 @@ datasource db {
 }
 
 model Customer {
-  id           String   @id @default(uuid())
-  name         String
-  phone        String
-  location     String?
-  aadharNumber String?
-  status       String   @default("Active") // 'Active', 'Inactive'
-  createdAt    DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             String   @id @default(uuid())
+  name           String
+  phone          String
+  location       String?
+  aadharNumber   String?
+  photoUrl       String?
+  aadharPhotoUrl String?
+  status         String   @default("Active") // 'Active', 'Inactive'
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   loans     Loan[]
   payments  Payment[]

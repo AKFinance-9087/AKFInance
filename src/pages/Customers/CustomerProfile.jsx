@@ -38,6 +38,7 @@ export function CustomerProfile() {
   const cn = (...inputs) => twMerge(clsx(inputs));
 
   const [customer, setCustomer] = useState(null);
+  const [previewImageUrl, setPreviewImageUrl] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activeDropdown, setActiveDropdown] = useState(null);
@@ -222,22 +223,44 @@ export function CustomerProfile() {
 
     const dateStr = target.toLocaleDateString('en-IN', {
       timeZone: 'Asia/Kolkata',
+      weekday: 'long',
       day: 'numeric',
       month: 'short',
       year: 'numeric'
     });
 
-    if (diffDays > 0) {
-      const periods = Math.max(1, Math.floor(diffDays / periodDays));
+    if (diffDays >= 0) {
+      const periods = Math.floor(diffDays / periodDays) + 1;
+      let pendingDaysText = '';
+      if (periods > 1) {
+        const maxShow = Math.min(periods, 7);
+        const list = [];
+        for (let i = 0; i < maxShow; i++) {
+          const d = new Date(target);
+          if (loan.repaymentType === 'Weekly') d.setDate(d.getDate() + (i * 7));
+          else if (loan.repaymentType === '10 Days') d.setDate(d.getDate() + (i * 10));
+          else if (loan.repaymentType === 'Daily') d.setDate(d.getDate() + i);
+          else d.setMonth(d.getMonth() + i);
+          const weekday = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long' });
+          if (loan.repaymentType === 'Daily') {
+            list.push(weekday);
+          } else {
+            const shortDate = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+            list.push(`${weekday} (${shortDate})`);
+          }
+        }
+        pendingDaysText = list.join(', ') + (periods > maxShow ? ` +${periods - maxShow} more` : '');
+      }
       return {
         isOverdue: true,
         dateStr,
-        label: `${periods} ${periodLabel}${periods > 1 ? 's' : ''} Missed`,
+        label: `${periods} ${periodLabel}${periods > 1 ? 's' : ''} Pending`,
+        pendingDaysText,
         badgeColor: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200 dark:border-red-800'
       };
-    } else if (diffDays < 0) {
+    } else {
       const advanceDays = Math.abs(diffDays);
-      const periods = Math.floor(advanceDays / periodDays);
+      const periods = Math.max(0, Math.floor(advanceDays / periodDays) - 1);
       const isAdvance = periods >= 1;
       return {
         isAdvance,
@@ -246,13 +269,6 @@ export function CustomerProfile() {
         badgeColor: isAdvance
           ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
           : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 border-blue-200 dark:border-blue-800'
-      };
-    } else {
-      return {
-        isDueToday: true,
-        dateStr,
-        label: 'Due Today',
-        badgeColor: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200 dark:border-amber-800'
       };
     }
   };
@@ -507,9 +523,21 @@ export function CustomerProfile() {
             
             {/* Customer Info Card */}
             <motion.div variants={itemVariants} className="glass-card p-6">
-              <h3 className="text-lg font-semibold text-slate-800 dark:text-white mb-4 flex items-center">
-                <User size={18} className="mr-2 text-blue-500" /> {t('profile')}
-              </h3>
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-semibold text-slate-800 dark:text-white flex items-center">
+                  <User size={18} className="mr-2 text-blue-500" /> {t('profile')}
+                </h3>
+                {customer.photoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewImageUrl(customer.photoUrl)}
+                    className="w-14 h-14 rounded-full overflow-hidden border-2 border-blue-200 dark:border-blue-700 shadow-sm hover:opacity-90 transition-opacity"
+                    title="View Customer Photo"
+                  >
+                    <img src={customer.photoUrl} alt={customer.name} className="w-full h-full object-cover" />
+                  </button>
+                )}
+              </div>
               <div className="space-y-4">
                 <div className="flex items-start gap-3 text-sm">
                   <Phone size={16} className="text-slate-400 mt-0.5" />
@@ -526,9 +554,19 @@ export function CustomerProfile() {
                 </div>
                 <div className="flex items-start gap-3 text-sm">
                   <CreditCard size={16} className="text-slate-400 mt-0.5" />
-                  <div>
+                  <div className="flex-1">
                     <p className="font-medium text-slate-900 dark:text-slate-200">Aadhar: {customer.aadharNumber}</p>
                     <p className="font-medium text-slate-900 dark:text-slate-200 mt-1">PAN: {customer.panNumber}</p>
+                    {customer.aadharPhotoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewImageUrl(customer.aadharPhotoUrl)}
+                        className="mt-2 block w-full max-w-[200px] rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 hover:opacity-90 transition-opacity"
+                        title="Click to view Aadhar photo"
+                      >
+                        <img src={customer.aadharPhotoUrl} alt="Aadhar" className="w-full h-24 object-cover" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -564,16 +602,23 @@ export function CustomerProfile() {
                     {(() => {
                       const cycle = getCycleStatus(customer.loan);
                       return (
-                        <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                          <span className="font-semibold text-slate-900 dark:text-white flex items-center gap-1">
-                            <Calendar size={13} className={cycle?.isOverdue ? "text-red-500" : cycle?.isAdvance ? "text-emerald-500" : cycle?.isDueToday ? "text-amber-500" : "text-blue-500"} />
-                            <span className={cycle?.isOverdue ? "text-red-600 dark:text-red-400 font-bold" : cycle?.isDueToday ? "text-amber-600 dark:text-amber-400 font-bold" : ""}>
-                              {cycle?.dateStr || customer.loan.nextDueDate || 'N/A'}
+                        <div className="flex flex-col items-end gap-1">
+                          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                            <span className="font-semibold text-slate-900 dark:text-white flex items-center gap-1">
+                              <Calendar size={13} className={cycle?.isOverdue ? "text-red-500" : cycle?.isAdvance ? "text-emerald-500" : cycle?.isDueToday ? "text-amber-500" : "text-blue-500"} />
+                              <span className={cycle?.isOverdue ? "text-red-600 dark:text-red-400 font-bold" : cycle?.isDueToday ? "text-amber-600 dark:text-amber-400 font-bold" : ""}>
+                                {cycle?.dateStr || customer.loan.nextDueDate || 'N/A'}
+                              </span>
                             </span>
-                          </span>
-                          {cycle && (
-                            <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium border", cycle.badgeColor)}>
-                              {cycle.label}
+                            {cycle && (
+                              <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium border", cycle.badgeColor)}>
+                                {cycle.label}
+                              </span>
+                            )}
+                          </div>
+                          {cycle?.pendingDaysText && (
+                            <span className="text-xs text-red-600/90 dark:text-red-400/90 font-medium text-right">
+                              {cycle.pendingDaysText}
                             </span>
                           )}
                         </div>
@@ -681,12 +726,12 @@ export function CustomerProfile() {
                               
                               {isHoldDeposit && (
                                 <p className="text-xs text-purple-600 dark:text-purple-400 font-medium mt-0.5">
-                                  Saved to hold balance pool — will tally toward the next 10% cycle installment.
+                                  Saved to hold balance pool — will tally toward the next {customer.loan?.repaymentType === 'Daily' ? 1 : (customer.loan?.interestRate || 10)}% cycle installment.
                                 </p>
                               )}
                               {isCycleSplit && (
                                 <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-0.5">
-                                  10% cycle installment logged as part of split schedule.
+                                  {customer.loan?.repaymentType === 'Daily' ? 1 : (customer.loan?.interestRate || 10)}% cycle installment logged as part of split schedule.
                                 </p>
                               )}
                               <p className="text-xs text-slate-500 mt-0.5">Receipt No: {payment.id}</p>
@@ -996,6 +1041,35 @@ export function CustomerProfile() {
               </form>
             </motion.div>
           </div>
+        )}
+      </AnimatePresence>
+
+      {/* Image Preview Lightbox */}
+      <AnimatePresence>
+        {previewImageUrl && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setPreviewImageUrl(null)}
+            className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="relative max-w-2xl w-full flex justify-center" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setPreviewImageUrl(null)}
+                className="absolute -top-10 right-0 text-white hover:text-slate-300 p-1"
+                title="Close"
+              >
+                <X size={24} />
+              </button>
+              <img
+                src={previewImageUrl}
+                alt="Preview"
+                className="max-h-[80vh] w-auto rounded-xl shadow-2xl border border-slate-700"
+              />
+            </div>
+          </motion.div>
         )}
       </AnimatePresence>
     </>

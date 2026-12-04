@@ -64,7 +64,7 @@ export function Settings() {
           const data = await res.json();
           setProfileData({
             businessName: data.businessName || 'AK Finance',
-            adminName: data.adminName || 'Admin User',
+            adminName: data.adminName || 'Arun Kumar',
             email: data.email || 'admin@akfinance.com',
             phone: data.phone || '+91 9876543210',
             address: data.address || 'Madurai, Tamil Nadu',
@@ -104,6 +104,8 @@ export function Settings() {
       if (!res.ok) {
         throw new Error(result.error || 'Failed to save settings');
       }
+
+      window.dispatchEvent(new Event('settingsUpdated'));
 
       setProfileNotification({
         type: 'success',
