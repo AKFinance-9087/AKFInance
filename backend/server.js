@@ -19,6 +19,21 @@ const PORT = process.env.PORT || 5000;
 app.use(cors());
 app.use(express.json());
 
+let customerColumnsPromise = null;
+function ensureCustomerColumns() {
+  if (!customerColumnsPromise) {
+    customerColumnsPromise = (async () => {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Customer" ADD COLUMN IF NOT EXISTS "photoUrl" TEXT;`);
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Customer" ADD COLUMN IF NOT EXISTS "aadharPhotoUrl" TEXT;`);
+    })().catch((err) => {
+      customerColumnsPromise = null;
+      console.error('Error ensuring Customer photo columns:', err);
+    });
+  }
+  return customerColumnsPromise;
+}
+ensureCustomerColumns();
+
 // Helper function to resolve accurate display date (fallback to createdAt time if paymentDate is UTC midnight)
 function getEffectiveDate(dateValue, fallbackCreatedAt) {
   if (!dateValue && !fallbackCreatedAt) return new Date();
@@ -615,6 +630,7 @@ app.get('/api/notifications/pending', async (req, res) => {
 // --- CUSTOMERS API ---
 app.get('/api/customers', async (req, res) => {
   try {
+    await ensureCustomerColumns();
     const customers = await prisma.customer.findMany({
       include: {
         loans: {
