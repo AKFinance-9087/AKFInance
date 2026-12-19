@@ -421,9 +421,20 @@ export function Customers() {
       year: 'numeric'
     });
 
-    if (diffDays >= 0) {
-      // Overdue / Pending (starts immediately on due day)
-      const periods = Math.floor(diffDays / periodDays) + 1;
+    if (diffDays === 0) {
+      return {
+        hasLoan: true,
+        isDueToday: true,
+        isOverdue: false,
+        dateStr,
+        label: 'Due Today',
+        pendingDaysText: '',
+        badgeColor: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200 dark:border-amber-800',
+        holdAmount: Number(customer.holdAmount) || 0
+      };
+    } else if (diffDays > 0) {
+      // Overdue / Pending (starts the day after due date)
+      const periods = Math.floor((diffDays - 1) / periodDays) + 1;
       let pendingDaysText = '';
       if (periods > 1) {
         const maxShow = Math.min(periods, 7);
@@ -994,6 +1005,16 @@ export function Customers() {
                       <p className="text-slate-500 dark:text-slate-400 text-[11px]">
                         Initial auto interest charged upon loan creation
                       </p>
+                      {newCustomer.repaymentType === 'Weekly' && (
+                        <p className="text-emerald-700 dark:text-emerald-400 text-[11px] font-medium">
+                          Weekly Installment (10 Weeks): ₹{Math.round(Number(newCustomer.loanAmount) / 10).toLocaleString('en-IN')} / week
+                        </p>
+                      )}
+                      {newCustomer.repaymentType === 'Daily' && (
+                        <p className="text-emerald-700 dark:text-emerald-400 text-[11px] font-medium">
+                          Daily Installment (100 Days): ₹{Math.round(Number(newCustomer.loanAmount) / 100).toLocaleString('en-IN')} / day
+                        </p>
+                      )}
                     </div>
                     <div className="text-right">
                       <span className="text-base font-bold text-blue-700 dark:text-blue-300">
@@ -1199,6 +1220,62 @@ export function Customers() {
                     />
                   </div>
                 </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                      {t('interest_rate_pct')}
+                    </label>
+                    <input 
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={editingCustomer.interestRate !== undefined && editingCustomer.interestRate !== null ? editingCustomer.interestRate : ''}
+                      onChange={(e) => setEditingCustomer({...editingCustomer, interestRate: e.target.value})}
+                      className="w-full p-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-slate-900 dark:text-white transition-all"
+                      placeholder="e.g. 10 (Optional)"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                      Interest Type
+                    </label>
+                    <select
+                      value={editingCustomer.interestType || 'Monthly'}
+                      onChange={(e) => setEditingCustomer({...editingCustomer, interestType: e.target.value})}
+                      className="w-full p-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-slate-900 dark:text-white transition-all"
+                    >
+                      <option value="Daily">{t('daily')}</option>
+                      <option value="Weekly">{t('weekly')}</option>
+                      <option value="Monthly">{t('monthly')}</option>
+                    </select>
+                  </div>
+                </div>
+
+                {Boolean(editingCustomer.loanAmount && Number(editingCustomer.loanAmount) > 0) && (
+                  <div className="p-3 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/40 dark:to-indigo-950/40 border border-blue-200/60 dark:border-blue-800/60 rounded-xl flex items-center justify-between text-xs">
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-blue-900 dark:text-blue-200">
+                        {t('calculated_preview')} ({editingCustomer.interestRate !== '' && editingCustomer.interestRate !== null && editingCustomer.interestRate !== undefined ? `${editingCustomer.interestRate}%` : '10% Default'} • {editingCustomer.interestType || 'Monthly'})
+                      </p>
+                      {editingCustomer.repaymentType === 'Weekly' && (
+                        <p className="text-emerald-700 dark:text-emerald-400 text-[11px] font-medium">
+                          Weekly Installment (10 Weeks): ₹{Math.round(Number(editingCustomer.loanAmount) / 10).toLocaleString('en-IN')} / week
+                        </p>
+                      )}
+                      {editingCustomer.repaymentType === 'Daily' && (
+                        <p className="text-emerald-700 dark:text-emerald-400 text-[11px] font-medium">
+                          Daily Installment (100 Days): ₹{Math.round(Number(editingCustomer.loanAmount) / 100).toLocaleString('en-IN')} / day
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right">
+                      <span className="text-base font-bold text-blue-700 dark:text-blue-300">
+                        ₹{((Number(editingCustomer.loanAmount) * (editingCustomer.interestRate !== '' && editingCustomer.interestRate !== null && editingCustomer.interestRate !== undefined ? Number(editingCustomer.interestRate) : 10)) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">

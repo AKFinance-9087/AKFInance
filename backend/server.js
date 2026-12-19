@@ -276,6 +276,49 @@ app.get('/api/dashboard/summary', async (req, res) => {
       monthlyData.push({ name: monthName, income, expenses });
     }
 
+    // Format Daily Collected Amount (Last 14 days, collected amount only)
+    const toLocalDateKey = (dateVal) => {
+      const dt = new Date(dateVal);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    };
+
+    const dailyCollections = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate() - i);
+      const key = toLocalDateKey(d);
+      const collected = paymentsRaw
+        .filter((p) => toLocalDateKey(p.paymentDate) === key)
+        .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+      dailyCollections.push({
+        label: `${d.getDate()} ${months[d.getMonth()]}`,
+        fullDate: d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+        collected,
+      });
+    }
+
+    // Format Weekly Collected Amount (Last 8 weeks, 7-day windows ending today, collected amount only)
+    const weeklyCollections = [];
+    for (let w = 7; w >= 0; w--) {
+      const weekEnd = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate() - (w * 7));
+      const weekStart = new Date(weekEnd.getFullYear(), weekEnd.getMonth(), weekEnd.getDate() - 6);
+      const startMs = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate()).getTime();
+      const endMs = new Date(weekEnd.getFullYear(), weekEnd.getMonth(), weekEnd.getDate(), 23, 59, 59, 999).getTime();
+
+      const collected = paymentsRaw
+        .filter((p) => {
+          const t = new Date(p.paymentDate).getTime();
+          return t >= startMs && t <= endMs;
+        })
+        .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
+      const startLbl = `${weekStart.getDate()} ${months[weekStart.getMonth()]}`;
+      const endLbl = `${weekEnd.getDate()} ${months[weekEnd.getMonth()]}`;
+      weeklyCollections.push({
+        label: `${startLbl}–${endLbl}`,
+        collected,
+      });
+    }
+
     // Calculate Overdue Loans dynamically based on nextDueDate
     const nowMidnight = new Date(currentYear, currentMonth, now.getDate());
     const overdueLoansList = [];
@@ -296,15 +339,17 @@ app.get('/api/dashboard/summary', async (req, res) => {
       if (nowMidnight.getTime() >= dueDateMidnight.getTime()) {
         const diffMs = nowMidnight.getTime() - dueDateMidnight.getTime();
         const daysOverdue = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-        const pendingCount = Math.floor(daysOverdue / periodDays) + 1;
+        const isDueToday = daysOverdue === 0;
+        const pendingCount = isDueToday ? 0 : Math.floor((daysOverdue - 1) / periodDays) + 1;
         overdueLoansList.push({
           id: l.id,
           customerId: l.customer?.id,
           name: l.customer?.name || 'Unknown',
           phone: l.customer?.phone || '',
           daysOverdue,
+          isDueToday,
           pendingPeriods: pendingCount,
-          periodLabel: `${pendingCount} ${periodLabel} Pending`,
+          periodLabel: isDueToday ? 'Due Today' : `${pendingCount} ${periodLabel} Pending`,
           amount: l.remainingPrincipal,
           repaymentType: l.repaymentType,
           nextDueDate: l.nextDueDate
@@ -315,7 +360,7 @@ app.get('/api/dashboard/summary', async (req, res) => {
     overdueLoansList.sort((a, b) => b.daysOverdue - a.daysOverdue);
 
     // Format Loan Distribution
-    const overdueLoanIds = new Set(overdueLoansList.map(l => l.id));
+    const overdueLoanIds = new Set(overdueLoansList.filter(l => !l.isDueToday).map(l => l.id));
     let activeCount = 0;
     let overdueCount = 0;
     let completedCount = 0;
@@ -381,6 +426,8 @@ app.get('/api/dashboard/summary', async (req, res) => {
       },
       charts: {
         monthlyData,
+        dailyCollections,
+        weeklyCollections,
         loanDistribution,
         totalLoansCount
       },
@@ -571,7 +618,8 @@ app.get('/api/notifications/pending', async (req, res) => {
       if (nowMidnight.getTime() >= dueDateMidnight.getTime()) {
         const diffMs = nowMidnight.getTime() - dueDateMidnight.getTime();
         const diffDays = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-        const pendingCount = Math.floor(diffDays / periodDays) + 1;
+        const isDueToday = diffDays === 0;
+        const pendingCount = isDueToday ? 0 : Math.floor((diffDays - 1) / periodDays) + 1;
 
         const dueDateFormatted = dueDate.toLocaleDateString('en-IN', {
           timeZone: 'Asia/Kolkata',
@@ -604,7 +652,8 @@ app.get('/api/notifications/pending', async (req, res) => {
           name: loan.customer.name,
           phone: loan.customer.phone,
           photoUrl: loan.customer.photoUrl || '',
-          pendingDetails: `${pendingCount} ${periodLabel} Pending`,
+          pendingDetails: isDueToday ? 'Due Today' : `${pendingCount} ${periodLabel} Pending`,
+          isDueToday,
           pendingCount,
           dueDateFormatted,
           pendingDaysText,
@@ -1051,8 +1100,14 @@ app.post('/api/loans', async (req, res) => {
         repaymentType: repaymentType || 'Monthly',
         loanGivenDate: loanDate,
         nextDueDate: initialDue,
+        status: 'Active',
         holdAmount: 0
       }
+    });
+
+    await prisma.customer.update({
+      where: { id: customerId },
+      data: { status: 'Active' }
     });
 
     const initialInterest = (parsedPrincipal * parsedRate) / 100;
@@ -1190,12 +1245,24 @@ app.post('/api/payments', async (req, res) => {
 });
 
 function getCycleInstallmentUnit(loan) {
-  const rate = loan.repaymentType === 'Daily' ? 1 : (Number(loan.interestRate) || 10);
+  if (loan.repaymentType === 'Weekly') {
+    return (Number(loan.principalAmount) / 10) || 500;
+  }
+  if (loan.repaymentType === 'Daily') {
+    return (Number(loan.principalAmount) / 100) || 50;
+  }
+  const rate = Number(loan.interestRate) || 10;
   return (Number(loan.principalAmount) * rate) / 100 || 500;
 }
 
 function getCyclePeriodicInterest(loan) {
-  const rate = loan.repaymentType === 'Daily' ? 1 : (Number(loan.interestRate) || 10);
+  if (loan.repaymentType === 'Weekly') {
+    return (Number(loan.principalAmount) / 10) || 500;
+  }
+  if (loan.repaymentType === 'Daily') {
+    return (Number(loan.principalAmount) / 100) || 50;
+  }
+  const rate = Number(loan.interestRate) || 10;
   return (Number(loan.remainingPrincipal) * rate) / 100;
 }
 
@@ -1227,6 +1294,12 @@ async function recalculateLoanSchedule(loanId) {
     } else {
       cyclesCovered += Math.floor(amt / installmentUnit);
       newHoldAmount += (amt % installmentUnit);
+    }
+
+    // Roll accumulated hold/advance balance into full cycles once it reaches installmentUnit
+    if (installmentUnit > 0 && newHoldAmount >= installmentUnit) {
+      cyclesCovered += Math.floor(newHoldAmount / installmentUnit);
+      newHoldAmount = newHoldAmount % installmentUnit;
     }
   }
 

@@ -229,8 +229,17 @@ export function CustomerProfile() {
       year: 'numeric'
     });
 
-    if (diffDays >= 0) {
-      const periods = Math.floor(diffDays / periodDays) + 1;
+    if (diffDays === 0) {
+      return {
+        isDueToday: true,
+        isOverdue: false,
+        dateStr,
+        label: 'Due Today',
+        pendingDaysText: '',
+        badgeColor: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200 dark:border-amber-800'
+      };
+    } else if (diffDays > 0) {
+      const periods = Math.floor((diffDays - 1) / periodDays) + 1;
       let pendingDaysText = '';
       if (periods > 1) {
         const maxShow = Math.min(periods, 7);

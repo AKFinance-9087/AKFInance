@@ -87,6 +87,7 @@ export function Collections() {
     return new Date(Date.now() - tzOffset).toISOString().slice(0, 16);
   };
   const [paymentDate, setPaymentDate] = useState(getLocalDatetime());
+  const [selectedDueDates, setSelectedDueDates] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState('All');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -174,9 +175,11 @@ export function Collections() {
     const diffTime = nowMidnight.getTime() - dueDateMidnight.getTime();
     const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
 
-    if (diffDays >= 0) {
-      const pendingCount = Math.floor(diffDays / periodDays) + 1;
-      return { count: pendingCount, label: `${pendingCount} ${periodLabel} Pending`, isPending: true, nextDueDate: dueDate };
+    if (diffDays === 0) {
+      return { count: 0, label: 'Due Today', isPending: false, isDueToday: true, nextDueDate: dueDate };
+    } else if (diffDays > 0) {
+      const pendingCount = Math.floor((diffDays - 1) / periodDays) + 1;
+      return { count: pendingCount, label: `${pendingCount} ${periodLabel} Pending`, isPending: true, isDueToday: false, nextDueDate: dueDate };
     } else {
       const advanceDays = Math.abs(diffDays);
       const advanceCount = Math.max(0, Math.floor(advanceDays / periodDays) - 1);
@@ -187,11 +190,27 @@ export function Collections() {
     }
   };
 
-  // ── 10% Rule (1% Daily) & Hold Area Auto-Calculation ─────────────────────────
+  // ── 10% Rule (100 Days for Daily / 10 Weeks for Weekly) & Hold Auto-Calc ─────
   const numPaymentAmount = parseFloat(paymentAmount) || 0;
-  const effectiveCycleRate = selectedLoan?.repaymentType === 'Daily' ? 1 : (selectedLoan?.interestRate || 10);
-  const periodicInterest = selectedLoan ? Math.round((selectedLoan.remainingPrincipal * effectiveCycleRate) / 100) : 0;
-  const installmentUnit = selectedLoan ? (Math.round((selectedLoan.principalAmount * effectiveCycleRate) / 100) || 500) : 500;
+  const effectiveCycleRate = selectedLoan?.repaymentType === 'Daily'
+    ? 1
+    : selectedLoan?.repaymentType === 'Weekly'
+      ? 10
+      : (selectedLoan?.interestRate || 10);
+  const periodicInterest = selectedLoan
+    ? (selectedLoan.repaymentType === 'Weekly'
+        ? Math.round(selectedLoan.principalAmount / 10)
+        : selectedLoan.repaymentType === 'Daily'
+          ? (Math.round(selectedLoan.principalAmount / 100) || 50)
+          : Math.round((selectedLoan.remainingPrincipal * effectiveCycleRate) / 100))
+    : 0;
+  const installmentUnit = selectedLoan
+    ? (selectedLoan.repaymentType === 'Weekly'
+        ? (Math.round(selectedLoan.principalAmount / 10) || 500)
+        : selectedLoan.repaymentType === 'Daily'
+          ? (Math.round(selectedLoan.principalAmount / 100) || 50)
+          : (Math.round((selectedLoan.principalAmount * effectiveCycleRate) / 100) || 500))
+    : 500;
   const existingHold = selectedLoan ? (Number(selectedLoan.holdAmount) || 0) : 0;
 
   let calculatedInterest = 0;
@@ -208,9 +227,11 @@ export function Collections() {
 
   if (selectedLoan) {
     if (paymentType === 'Interest Only') {
-      cyclesCovered = periodicInterest > 0 ? Math.floor(numPaymentAmount / periodicInterest) : 0;
-      newHoldAmount = existingHold + (periodicInterest > 0 ? (numPaymentAmount % periodicInterest) : numPaymentAmount);
-      calculatedInterest = cyclesCovered > 0 ? numPaymentAmount : 0;
+      const totalPool = numPaymentAmount + existingHold;
+      const cycleUnit = periodicInterest > 0 ? periodicInterest : installmentUnit;
+      cyclesCovered = cycleUnit > 0 ? Math.floor(totalPool / cycleUnit) : 0;
+      newHoldAmount = cycleUnit > 0 ? (totalPool % cycleUnit) : totalPool;
+      calculatedInterest = numPaymentAmount >= cycleUnit ? numPaymentAmount : 0;
       calculatedPrincipal = 0;
       if (cyclesCovered > 0) {
         projectedNextDueDate = addPeriods(currentDueDate, cyclesCovered, selectedLoan.repaymentType);
@@ -275,6 +296,7 @@ export function Collections() {
       });
       
       setPaymentAmount('');
+      setSelectedDueDates([]);
       showToast(`₹${totalAmountReceived.toLocaleString()} payment confirmed for ${selectedLoan.customerName}!`);
     } catch (err) {
       showToast(err.message, 'error');
@@ -284,6 +306,55 @@ export function Collections() {
   };
 
   const pendingStatus = selectedLoan ? calculatePending(selectedLoan) : null;
+
+  // List all pending / due-today dates so user can choose which pending date(s) to pay for
+  const pendingDueDatesList = (() => {
+    if (!selectedLoan || !selectedLoan.loanGivenDate) return [];
+    if (selectedLoan.status === 'Completed' || selectedLoan.status === 'Closed') return [];
+    const now = new Date();
+    const nowMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startDue = selectedLoan.nextDueDate
+      ? new Date(selectedLoan.nextDueDate)
+      : addPeriods(selectedLoan.loanGivenDate, 1, selectedLoan.repaymentType);
+
+    const list = [];
+    for (let i = 0; i < 24; i++) {
+      const d = addPeriods(startDue, i, selectedLoan.repaymentType);
+      const dMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+      if (dMidnight.getTime() > nowMidnight.getTime()) break;
+      const isDueToday = dMidnight.getTime() === nowMidnight.getTime();
+      list.push({
+        index: i,
+        date: d,
+        dateKey: dMidnight.toISOString().slice(0, 10),
+        label: d.toLocaleDateString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        }),
+        isDueToday,
+      });
+    }
+    return list;
+  })();
+
+  const togglePendingDueDate = (item) => {
+    const unit = paymentType === 'Principal Only' ? installmentUnit : (periodicInterest > 0 ? periodicInterest : installmentUnit);
+    const exists = selectedDueDates.includes(item.dateKey);
+    let nextSelected;
+    if (exists) {
+      nextSelected = selectedDueDates.filter((k) => k !== item.dateKey);
+    } else {
+      nextSelected = [...selectedDueDates, item.dateKey];
+    }
+    setSelectedDueDates(nextSelected);
+    if (nextSelected.length > 0 && unit > 0) {
+      const needed = Math.max(0, nextSelected.length * unit - existingHold);
+      setPaymentAmount(String(needed));
+    }
+  };
   const recoveryPct = selectedLoan
     ? Math.round(((selectedLoan.principalAmount - selectedLoan.remainingPrincipal) / selectedLoan.principalAmount) * 100)
     : 0;
@@ -623,8 +694,55 @@ export function Collections() {
                         </div>
                       </div>
 
+                      {pendingDueDatesList.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <label className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                              Select Pending Due Date(s)
+                            </label>
+                            {selectedDueDates.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedDueDates([])}
+                                className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                              >
+                                Clear selection
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {pendingDueDatesList.map((item) => {
+                              const isSelected = selectedDueDates.includes(item.dateKey);
+                              return (
+                                <button
+                                  key={item.dateKey}
+                                  type="button"
+                                  onClick={() => togglePendingDueDate(item)}
+                                  className={cn(
+                                    'text-xs px-2.5 py-1.5 rounded-lg border font-medium transition-all flex items-center gap-1.5',
+                                    isSelected
+                                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                                      : item.isDueToday
+                                        ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-300 dark:border-amber-800'
+                                        : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100 dark:bg-red-900/20 dark:text-red-300 dark:border-red-800'
+                                  )}
+                                >
+                                  <Calendar size={12} />
+                                  <span>{item.label}</span>
+                                  <span className="opacity-75 text-[10px]">
+                                    ({item.isDueToday ? 'Due Today' : 'Pending'})
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
                       <div className="space-y-2">
-                        <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{t('date')}</label>
+                        <label className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                          {t('date')} (Payment Received)
+                        </label>
                         <div className="relative">
                           <input
                             type="datetime-local"
@@ -723,7 +841,13 @@ export function Collections() {
                           <span className="font-semibold text-red-600 dark:text-red-400">₹{selectedLoan.remainingPrincipal.toLocaleString()}</span>
                         </div>
                         <div className="flex justify-between items-center pb-2 border-b border-slate-200 dark:border-slate-700">
-                          <span className="text-sm text-slate-600 dark:text-slate-400">10% Cycle Interest</span>
+                          <span className="text-sm text-slate-600 dark:text-slate-400">
+                            {selectedLoan.repaymentType === 'Weekly'
+                              ? 'Weekly Installment (10 Weeks)'
+                              : selectedLoan.repaymentType === 'Daily'
+                                ? 'Daily Installment (100 Days)'
+                                : '10% Cycle Interest'}
+                          </span>
                           <span className="font-semibold text-blue-600 dark:text-blue-400">₹{periodicInterest.toLocaleString()} / {selectedLoan.repaymentType}</span>
                         </div>
                         <div className="flex justify-between items-center pb-2 border-b border-slate-200 dark:border-slate-700">
@@ -756,7 +880,9 @@ export function Collections() {
                             'text-xs font-medium px-2.5 py-1 rounded-full border',
                             pendingStatus?.isPending
                               ? 'bg-red-100 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800'
-                              : 'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800'
+                              : pendingStatus?.isDueToday
+                                ? 'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-800'
+                                : 'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800'
                           )}>
                             {pendingStatus?.label}
                           </span>
@@ -832,7 +958,7 @@ export function Collections() {
 
                             <div className="grid grid-cols-2 gap-3">
                               <div className="bg-purple-50 dark:bg-purple-900/10 p-3 rounded-xl border border-purple-100 dark:border-purple-900/30">
-                                <p className="text-xs text-purple-600 dark:text-purple-400 mb-1">New Hold Area</p>
+                                <p className="text-xs text-purple-600 dark:text-purple-400 mb-1">Advance / Hold Balance</p>
                                 <p className="font-bold text-purple-700 dark:text-purple-300">
                                   ₹{newHoldAmount.toLocaleString()}
                                 </p>
@@ -847,17 +973,29 @@ export function Collections() {
                           </>
                         ) : (
                           <>
+                            {existingHold > 0 && (
+                              <div className="bg-purple-50 dark:bg-purple-900/10 p-2.5 rounded-xl border border-purple-100 dark:border-purple-900/30 text-xs text-purple-700 dark:text-purple-300 flex justify-between items-center">
+                                <span>+ Existing Advance / Hold Applied:</span>
+                                <span className="font-bold">₹{existingHold.toLocaleString()}</span>
+                              </div>
+                            )}
                             {cyclesCovered > 0 && (
                               <div className="bg-emerald-50 dark:bg-emerald-900/10 p-3 rounded-xl border border-emerald-100 dark:border-emerald-900/30 flex justify-between items-center text-sm font-bold text-emerald-800 dark:text-emerald-200">
                                 <span>{cyclesCovered} {selectedLoan.repaymentType === 'Weekly' ? 'Week(s)' : selectedLoan.repaymentType === '10 Days' ? 'Period(s)' : 'Month(s)'} Covered:</span>
                                 <span>₹{calculatedPrincipal.toLocaleString()}</span>
                               </div>
                             )}
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-3 gap-3">
                               <div className="bg-emerald-50 dark:bg-emerald-900/10 p-3 rounded-xl border border-emerald-100 dark:border-emerald-900/30">
                                 <p className="text-xs text-emerald-600 dark:text-emerald-400 mb-1">→ Principal Paid</p>
                                 <p className="font-bold text-emerald-700 dark:text-emerald-300">
                                   ₹{calculatedPrincipal.toLocaleString()}
+                                </p>
+                              </div>
+                              <div className="bg-purple-50 dark:bg-purple-900/10 p-3 rounded-xl border border-purple-100 dark:border-purple-900/30">
+                                <p className="text-xs text-purple-600 dark:text-purple-400 mb-1">Advance / Hold</p>
+                                <p className="font-bold text-purple-700 dark:text-purple-300">
+                                  ₹{newHoldAmount.toLocaleString()}
                                 </p>
                               </div>
                               <div className="bg-emerald-50 dark:bg-emerald-900/10 p-3 rounded-xl border border-emerald-100 dark:border-emerald-900/30">

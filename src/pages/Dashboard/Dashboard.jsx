@@ -11,11 +11,14 @@ import {
   ArrowDownRight,
   Clock,
   CheckCircle2,
-  MessageCircle
+  MessageCircle,
+  BarChart3
 } from 'lucide-react';
 import {
   AreaChart,
   Area,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -45,9 +48,10 @@ export function Dashboard() {
       activeCustomersTrend: 'up',
       activeCustomersTrendValue: '0.0%'
     },
-    charts: { monthlyData: [], loanDistribution: [], totalLoansCount: 0 },
+    charts: { monthlyData: [], dailyCollections: [], weeklyCollections: [], loanDistribution: [], totalLoansCount: 0 },
     lists: { recentCollections: [], overdueLoans: [] }
   });
+  const [collectionBarView, setCollectionBarView] = useState('daily');
   const [error, setError] = useState(null);
   const navigate = useNavigate();
 
@@ -265,6 +269,86 @@ export function Dashboard() {
           </div>
         </motion.div>
       </div>
+
+      {/* Collected Amount Bar Chart (Daily / Weekly) */}
+      {(() => {
+        const dailyData = charts?.dailyCollections || [];
+        const weeklyData = charts?.weeklyCollections || [];
+        const activeBarData = collectionBarView === 'daily' ? dailyData : weeklyData;
+        const rangeTotal = activeBarData.reduce((sum, item) => sum + (Number(item.collected) || 0), 0);
+
+        return (
+          <motion.div variants={itemVariants} className="glass-card p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+              <div>
+                <h3 className="text-lg font-semibold text-slate-800 dark:text-white flex items-center gap-2">
+                  <BarChart3 size={20} className="text-blue-600 dark:text-blue-400" />
+                  Collected Amount ({collectionBarView === 'daily' ? 'Daily - Last 14 Days' : 'Weekly - Last 8 Weeks'})
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Total Collected: <span className="font-semibold text-emerald-600 dark:text-emerald-400">₹{rangeTotal.toLocaleString('en-IN')}</span>
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setCollectionBarView('daily')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    collectionBarView === 'daily'
+                      ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Daily
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCollectionBarView('weekly')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    collectionBarView === 'weekly'
+                      ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Weekly
+                </button>
+              </div>
+            </div>
+
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={activeBarData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="label" stroke="#64748b" fontSize={12} tickLine={false} axisLine={false} />
+                  <YAxis
+                    stroke="#64748b"
+                    fontSize={12}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(v) => `₹${v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : v}`}
+                  />
+                  <Tooltip
+                    formatter={(value) => [`₹${Number(value).toLocaleString('en-IN')}`, 'Collected']}
+                    contentStyle={{
+                      backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                      borderRadius: '12px',
+                      border: 'none',
+                      boxShadow: '0 4px 20px rgba(0,0,0,0.1)',
+                    }}
+                  />
+                  <Bar
+                    dataKey="collected"
+                    name="Collected Amount"
+                    fill="#3B82F6"
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={42}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </motion.div>
+        );
+      })()}
 
       {/* Bottom Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

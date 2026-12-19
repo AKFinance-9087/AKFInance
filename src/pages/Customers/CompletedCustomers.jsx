@@ -10,7 +10,9 @@ import {
   FileText,
   Download,
   Eye,
-  Loader2
+  Loader2,
+  RefreshCw,
+  X
 } from 'lucide-react';
 import { pdf } from '@react-pdf/renderer';
 import { CustomerStatementPDF } from './CustomerStatementPDF';
@@ -28,7 +30,68 @@ export function CompletedCustomers() {
   const [searchTerm, setSearchTerm] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [downloadingId, setDownloadingId] = useState(null);
+  const [reloanCustomer, setReloanCustomer] = useState(null);
+  const [isSubmittingReloan, setIsSubmittingReloan] = useState(false);
+  const [reloanForm, setReloanForm] = useState({
+    principalAmount: '',
+    interestRate: '10',
+    interestType: 'Monthly',
+    repaymentType: 'Monthly',
+    loanGivenDate: '',
+  });
+
+  const getLocalDatetime = () => {
+    const now = new Date();
+    const tzOffset = now.getTimezoneOffset() * 60000;
+    return new Date(Date.now() - tzOffset).toISOString().slice(0, 16);
+  };
+
+  const openReloanModal = (customer) => {
+    setError('');
+    setReloanCustomer(customer);
+    setReloanForm({
+      principalAmount: String(customer.loanAmount || ''),
+      interestRate: String(customer.interestRate ?? 10),
+      interestType: customer.interestType || 'Monthly',
+      repaymentType: customer.repaymentType && customer.repaymentType !== 'N/A' ? customer.repaymentType : 'Monthly',
+      loanGivenDate: getLocalDatetime(),
+    });
+  };
+
+  const handleReloanSubmit = async (e) => {
+    e.preventDefault();
+    if (!reloanCustomer || isSubmittingReloan) return;
+    setError('');
+    setIsSubmittingReloan(true);
+    try {
+      const response = await fetch(`${API_URL}/loans`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: reloanCustomer.id,
+          principalAmount: Number(reloanForm.principalAmount) || 0,
+          interestRate: Number(reloanForm.interestRate),
+          interestType: reloanForm.interestType,
+          repaymentType: reloanForm.repaymentType,
+          loanGivenDate: reloanForm.loanGivenDate,
+        }),
+      });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.error || 'Failed to activate new loan');
+      }
+      const activatedName = reloanCustomer.name;
+      setCustomers((prev) => prev.filter((c) => c.id !== reloanCustomer.id));
+      setReloanCustomer(null);
+      setSuccessMsg(`${activatedName} moved to Current / Active Loans with the new loan details!`);
+    } catch (err) {
+      setError(err.message || 'Failed to update loan');
+    } finally {
+      setIsSubmittingReloan(false);
+    }
+  };
 
   useEffect(() => {
     const loadCustomers = async () => {
@@ -120,6 +183,26 @@ export function CompletedCustomers() {
         </div>
       )}
 
+      {successMsg && (
+        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-sm flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 size={16} />
+            <span>{successMsg}</span>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              onClick={() => navigate('/customers')}
+              className="text-xs font-semibold underline hover:no-underline"
+            >
+              View in Customers
+            </button>
+            <button onClick={() => setSuccessMsg('')} className="opacity-70 hover:opacity-100">
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Desktop Table */}
       <div className="glass-card overflow-hidden">
         <div className="hidden md:block overflow-x-auto">
@@ -186,6 +269,12 @@ export function CompletedCustomers() {
                   <td className="px-6 py-4 whitespace-nowrap text-right">
                     <div className="flex items-center justify-end gap-2">
                       <button
+                        onClick={() => openReloanModal(customer)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50 transition-colors"
+                      >
+                        <RefreshCw size={14} /> New Loan / Update
+                      </button>
+                      <button
                         onClick={() => navigate(`/customers/${customer.id}`)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-900/50 transition-colors"
                       >
@@ -247,6 +336,12 @@ export function CompletedCustomers() {
                 <span className="text-slate-500">Loan: ₹{Number(customer.loanAmount).toLocaleString('en-IN')} ({customer.repaymentType})</span>
                 <div className="flex items-center gap-2">
                   <button
+                    onClick={() => openReloanModal(customer)}
+                    className="px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+                  >
+                    New Loan
+                  </button>
+                  <button
                     onClick={() => navigate(`/customers/${customer.id}`)}
                     className="px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
                   >
@@ -270,6 +365,128 @@ export function CompletedCustomers() {
           )}
         </div>
       </div>
+
+      {/* Re-Loan / Update Modal */}
+      {reloanCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-md overflow-hidden"
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  New Loan / Update Customer
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {reloanCustomer.name} • {reloanCustomer.phone}
+                </p>
+              </div>
+              <button
+                onClick={() => setReloanCustomer(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleReloanSubmit} className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  New Loan Amount (₹) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  value={reloanForm.principalAmount}
+                  onChange={(e) => setReloanForm({ ...reloanForm, principalAmount: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Interest Rate (%) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    step="0.1"
+                    value={reloanForm.interestRate}
+                    onChange={(e) => setReloanForm({ ...reloanForm, interestRate: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Interest Type
+                  </label>
+                  <select
+                    value={reloanForm.interestType}
+                    onChange={(e) => setReloanForm({ ...reloanForm, interestType: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                  >
+                    <option value="Monthly">Monthly</option>
+                    <option value="Weekly">Weekly</option>
+                    <option value="Daily">Daily</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Repayment Schedule
+                  </label>
+                  <select
+                    value={reloanForm.repaymentType}
+                    onChange={(e) => setReloanForm({ ...reloanForm, repaymentType: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                  >
+                    <option value="Monthly">Monthly</option>
+                    <option value="Weekly">Weekly</option>
+                    <option value="Daily">Daily</option>
+                    <option value="10 Days">10 Days</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Loan Given Date
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={reloanForm.loanGivenDate}
+                    onChange={(e) => setReloanForm({ ...reloanForm, loanGivenDate: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setReloanCustomer(null)}
+                  className="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingReloan}
+                  className="px-5 py-2 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm disabled:opacity-50 flex items-center gap-2"
+                >
+                  {isSubmittingReloan && <Loader2 size={15} className="animate-spin" />}
+                  Activate Loan
+                </button>
+              </div>
+            </form>
+          </motion.div>
+        </div>
+      )}
     </motion.div>
   );
 }
